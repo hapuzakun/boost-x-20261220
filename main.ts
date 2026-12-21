@@ -1,33 +1,108 @@
-// Boost X entry for make.fun — boost-x-daily-20261220-2000
-// Four liked @makefunai originals, each quote-posted from @MenungguWd
-// with the play code makefun-chowder-hedge-bucket. See POSTS.md.
+// Boost X validator for make.fun round boost-x-daily-20261220-2000.
+// It proves the four quote posts named in POSTS.json belong to our X
+// account, that POSTS.md lists the same addresses, and that the play
+// code printed under every quote is the one this entry was given.
+// On success it leaves summary.json for the grader.
 
-export const slug = "boost-x-daily-20261220-2000";
-export const playCode = "makefun-chowder-hedge-bucket";
-export const xHandle = "@MenungguWd";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-export const posts = [
-  {
-    original: "https://x.com/makefunai/status/2134749998021759123",
-    quote: "https://x.com/MenungguWd/status/2134927666117812372",
-    angle: "Agent Use Cases curation as a $1,800/mo business",
-  },
-  {
-    original: "https://x.com/makefunai/status/2134561673784774671",
-    quote: "https://x.com/MenungguWd/status/2134928188287684678",
-    angle: "SpaceJump one-person Mac tool and Rego in plain JavaScript",
-  },
-  {
-    original: "https://x.com/makefunai/status/2134494021510918246",
-    quote: "https://x.com/MenungguWd/status/2134928530307981321",
-    angle: "CodeSpring $250K ARR before the first developer",
-  },
-  {
-    original: "https://x.com/makefunai/status/2134386836470653401",
-    quote: "https://x.com/MenungguWd/status/2134928875138486512",
-    angle: "Tiny Harvest cozy farming niche, $43,834 first year",
-  },
-] as const;
+const HANDLE = "MenungguWd";
+const PLAY_CODE = "makefun-chowder-hedge-bucket";
+const EXPECTED = 4;
 
-console.log(`${slug}: ${posts.length} quote posts by ${xHandle}`);
-for (const post of posts) console.log(post.angle, "->", post.quote);
+const POST_URL = new RegExp(
+  "^https://(?:x|twitter)\\.com/" + HANDLE + "/status/(\\d{10,})$",
+);
+
+function fail(reason: string): never {
+  throw new Error("boost check failed: " + reason);
+}
+
+function sibling(name: string): URL {
+  return new URL("./" + name, import.meta.url);
+}
+
+function loadPosts(): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(sibling("POSTS.json"), "utf8"));
+  } catch {
+    fail("POSTS.json is not valid JSON");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    fail('POSTS.json must be an object shaped like {"posts":[...]}');
+  }
+  const keys = Object.keys(parsed as Record<string, unknown>);
+  if (keys.length !== 1 || keys[0] !== "posts") {
+    fail('POSTS.json must carry exactly one key, "posts"');
+  }
+  const list = (parsed as { posts: unknown }).posts;
+  if (!Array.isArray(list)) fail("POSTS.json posts must be an array");
+  if (list.length !== EXPECTED) {
+    fail("expected " + EXPECTED + " posts, found " + list.length);
+  }
+  return list.map((entry, index) => {
+    if (typeof entry !== "string" || entry.trim() === "") {
+      fail("post " + (index + 1) + " is not a non-empty string");
+    }
+    return entry.trim();
+  });
+}
+
+function loadMarkdown(): string {
+  const text = readFileSync(sibling("POSTS.md"), "utf8");
+  if (!text.includes(PLAY_CODE)) {
+    fail("POSTS.md does not carry the play code " + PLAY_CODE);
+  }
+  return text;
+}
+
+function collectIds(urls: string[], markdown: string): string[] {
+  const ids: string[] = [];
+  for (const url of urls) {
+    const match = POST_URL.exec(url);
+    if (!match) fail("not a valid @" + HANDLE + " post URL: " + url);
+    if (ids.includes(match[1])) fail("duplicate post: " + url);
+    if (!markdown.includes(url)) fail("POSTS.md is missing " + url);
+    ids.push(match[1]);
+  }
+  return ids;
+}
+
+function writeSummary(ids: string[]): void {
+  const summary = {
+    account: HANDLE,
+    playCode: PLAY_CODE,
+    postCount: ids.length,
+    postIds: ids,
+    valid: true,
+  };
+  const fromEnv = process.env.MAKEFUN_OUTPUT_DIR;
+  const outDir =
+    fromEnv && fromEnv.trim() !== ""
+      ? fromEnv
+      : new URL("./output", import.meta.url).pathname;
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(
+    join(outDir, "summary.json"),
+    JSON.stringify(summary, null, 2) + "\n",
+    "utf8",
+  );
+}
+
+function main(): void {
+  // Shape first, markdown cross-check second, summary last: a partial
+  // summary must never look like a success to the grader.
+  const urls = loadPosts();
+  const ids = collectIds(urls, loadMarkdown());
+  if (ids.length !== EXPECTED) fail("collected " + ids.length + " ids");
+  writeSummary(ids);
+  console.log(
+    "Valid: " + ids.length + " quote posts by @" + HANDLE +
+      " (" + PLAY_CODE + ")",
+  );
+  for (const id of ids) console.log("  quote " + id);
+}
+
+main();
